@@ -1,0 +1,157 @@
+# CONFIGURACIÓN DE DISPARADORES
+
+trigger:
+  batch: true
+  branches:
+    include:
+      - feature/student-01  # Push a una rama exacta
+      - feature/*  # Push a ramas feature/*
+
+pr:
+  autoCancel: true
+  branches:
+    include:
+      - main # Pull request hacia la rama destino main
+
+# SELECCIÓN DEL AGENTE Y VARIABLES
+
+pool:
+  vmImage: ubuntu-latest # Agente hospedado por Microsoft (Linux)
+
+variables:
+  artifactName: sitio-web-student-01
+
+# PASO 4: FLUJO DE LA PIPELINE (ETAPAS Y TRABAJOS)
+
+stages:
+- stage: CI
+  displayName: Integración continua
+  jobs:
+  - job: ValidateAndPackage
+    displayName: Validar y empaquetar
+    steps:
+    - checkout: self
+      clean: true
+=
+    # VALIDACIÓN DE ARCHIVOS OBLIGATORIOS
+
+    - task: Bash@3
+      displayName: Validación de archivos obligatorios
+      inputs:
+        targetType: inline
+        script: |
+          set -euo pipefail
+          
+          required_files=(
+            "site/index.html"
+            "site/css/styles.css"
+            "site/js/app.js"
+            "site/components/student-01.html"
+          )
+          
+          echo "Iniciando comprobación de archivos obligatorios..."
+          for file in "${required_files[@]}"; do
+            if [ ! -s "$file" ]; then
+              if [[ "$file" == *"student-XX.html"* ]]; then
+                echo "ERROR: No se encontró el componente student-XX"
+              else
+                echo "ERROR: El archivo $file no existe o está vacío."
+              fi
+              exit 1
+            fi
+            echo "Correcto: $file existe y contiene información."
+          done
+
+    # VALIDACIÓN DETALLADA DEL COMPONENTE
+
+    - task: Bash@3
+      displayName: Validación detallada del componente
+      inputs:
+        targetType: inline
+        script: |
+          set -euo pipefail
+          file="site/components/student-01.html"
+          
+          echo "Iniciando validaciones del Paso 8 para: $file"
+
+          # 1. Contar elementos <article
+
+          count_article=$(grep -oi "<article" "$file" | wc -l)
+          if [ "$count_article" -eq 0 ]; then
+            echo "ERROR: El componente no contiene un elemento article."
+            exit 1
+          elif [ "$count_article" -gt 1 ]; then
+            echo "ERROR: Se encontraron varios elementos article."
+            exit 1
+          fi
+
+          # 2. Comprobar el cierre </article>
+
+          if ! grep -qi "</article>" "$file"; then
+            echo "ERROR: El componente no contiene el cierre </article>."
+            exit 1
+          fi
+
+          # 3. Comprobar título <h2> y su cierre </h2>
+
+          if ! grep -qi "<h2" "$file"; then
+            echo "ERROR: El componente no contiene un título."
+            exit 1
+          fi
+          if ! grep -qi "</h2>" "$file"; then
+            echo "ERROR: El componente no contiene el cierre de título </h2>."
+            exit 1
+          fi
+
+          # 4. Contar al menos un párrafo <p>
+
+          if ! grep -qi "<p" "$file"; then
+            echo "ERROR: El componente debe contener al menos un párrafo <p>."
+            exit 1
+          fi
+
+          # 5. Comprobar identificador student-01
+          
+          if ! grep -qi "student-01" "$file"; then
+            echo "ERROR: El identificador no corresponde al estudiante."
+            exit 1
+          fi
+
+          # 6. Asegurar que NO contenga etiquetas <script>
+
+          if grep -qi "<script" "$file"; then
+            echo "ERROR: El componente contiene una etiqueta script."
+            exit 1
+          fi
+
+          echo "¡Todas las validaciones del componente pasaron con éxito!"
+
+    # PASO PREVIO AL ZIP: Copia limpia de archivos estructurados
+
+    - task: CopyFiles@2
+      displayName: Preparar archivos del sitio
+      inputs:
+        SourceFolder: $(Build.SourcesDirectory)/site
+        Contents: |
+          index.html
+          css/**
+          js/**
+          components/student-01.html
+        TargetFolder: $(Build.ArtifactStagingDirectory)/site
+
+    # CREACIÓN DEL ZIP
+
+    - task: ArchiveFiles@2
+      displayName: Creación del ZIP
+      inputs:
+        rootFolderOrFile: $(Build.ArtifactStagingDirectory)/site
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: $(Build.ArtifactStagingDirectory)/student-01.zip
+        replaceExistingArchive: true
+
+    # PASO 10: PUBLICACIÓN DEL ARTEFACTO
+
+    - publish: $(Build.ArtifactStagingDirectory)/student-01.zip
+      displayName: Publicar artefacto
+      artifact: $(artifactName)
